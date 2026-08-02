@@ -15,6 +15,9 @@ import Application from "./models/Application.js";
 import { auth, roles } from "./middleware/auth.js";
 
 const app = express();
+const isProduction = process.env.NODE_ENV === "production";
+if (isProduction && !process.env.MONGODB_URI) throw new Error("MONGODB_URI is required in production");
+if (isProduction && !process.env.JWT_SECRET) throw new Error("JWT_SECRET is required in production");
 app.use(helmet());
 app.use(cors({ origin: (process.env.CLIENT_URL || "http://localhost:5173").split(",").map(v => v.trim()) }));
 app.use(express.json({ limit: "1mb" }));
@@ -85,5 +88,11 @@ app.get("/api/applications", auth, asyncRoute(async (req, res) => {
 app.use("/api", (req, res) => res.status(404).json({ success: false, message: "API route not found" }));
 app.use((err, req, res, next) => { if (err instanceof z.ZodError) return res.status(400).json({ success: false, message: err.issues[0]?.message || "Invalid input" }); if (err?.code === 11000) return res.status(409).json({ success: false, message: "This record already exists" }); console.error(err); res.status(err.status || 500).json({ success: false, message: process.env.NODE_ENV === "production" ? "Something went wrong" : err.message }); });
 const port = process.env.PORT || 5000;
-mongoose.connect(process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/indore_jobs").then(() => app.listen(port, () => console.log(`API running on ${port}`))).catch(e => { console.error("MongoDB connection failed", e.message); app.listen(port, () => console.log(`API running on ${port} without database`)); });
+const databaseUri = process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/indore_jobs";
+const startServer = () => app.listen(port, "0.0.0.0", () => console.log(`API running on ${port}`));
+mongoose.connect(databaseUri).then(startServer).catch(e => {
+  console.error("MongoDB connection failed", e.message);
+  if (isProduction) process.exit(1);
+  else app.listen(port, "0.0.0.0", () => console.log(`API running on ${port} without database`));
+});
 process.on("SIGTERM", () => mongoose.connection.close().then(() => process.exit(0)));
